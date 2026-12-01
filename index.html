@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>m7our</title>
+<meta name="description" content="A lake, a willow and a swing through four seasons, drawn in ASCII.">
+<meta name="theme-color" content="#000000">
+<style>
+  html,body{margin:0;height:100%;background:#050607;color:#c9d1d9;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  body{display:flex;align-items:center;justify-content:center}
+  .card{--w:min(460px,100vw,calc((100vh - 24px)*9/16));width:var(--w);height:calc(var(--w)*16/9);display:flex;flex-direction:column;background:#000;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.7)}
+  canvas{display:block;width:100%;aspect-ratio:540/600;cursor:pointer;flex:none}
+  .ide{flex:1;display:flex;flex-direction:column;background:#0b0e11;border-top:1px solid #1b222a;min-height:0;font-size:calc(var(--w)*0.0215)}
+  .bar{display:flex;justify-content:space-between;padding:.6em 1em;border-bottom:1px solid #161c22;color:#8b949e;flex:none}
+  .bar b{color:#c9d1d9;font-weight:500}
+  .dot{color:#3fb950}
+  .code{flex:1;overflow:hidden;position:relative}
+  .lines{position:absolute;left:0;right:0;top:0;transition:transform .16s linear}
+  .ln{display:flex;white-space:pre;line-height:1.6em;padding:0 .6em;color:#c9d1d9}
+  .ln .no{width:2.4em;color:#39424c;text-align:right;padding-right:1.1em;flex:none}
+  .ln.cur{background:#15202b}
+  .ln.cur .no{color:#8b949e}
+  /* entry screen: one tap unlocks sound and fullscreen */
+  #gate{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at 50% 40%,#10161a 0%,#000 70%);cursor:pointer;transition:opacity .9s ease}
+  #gate.gone{opacity:0;pointer-events:none}
+  #gate h1{margin:0;font-size:clamp(48px,12vw,96px);font-weight:600;letter-spacing:.04em;color:#e6edf3}
+  #gate p{margin:0;color:#8b949e;font-size:15px;animation:pulse 2.4s ease-in-out infinite}
+  #gate small{color:#4a535c;font-size:12px}
+  @keyframes pulse{50%{opacity:.35}}
+  @media(prefers-reduced-motion:reduce){#gate p{animation:none}}
+  /* the music player stays small and visible in a corner */
+  #music{position:fixed;left:16px;bottom:16px;z-index:10;width:200px;border-radius:10px;overflow:hidden;background:#0b0e11;border:1px solid #1b222a;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+  #music .yt{width:200px;height:113px}
+  #music .yt iframe{width:200px;height:113px;display:block}
+  #music .row{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;font-size:11px;color:#8b949e}
+  #music a{color:#8b949e;text-decoration:none}
+  .btns{position:fixed;right:16px;bottom:16px;z-index:10;display:flex;gap:8px}
+  .btns button{width:44px;height:44px;border-radius:10px;border:1px solid #1b222a;background:#0b0e11;color:#c9d1d9;font:16px ui-monospace,Menlo,Consolas,monospace;cursor:pointer}
+  .btns button:focus-visible{outline:2px solid #3fb950;outline-offset:2px}
+  @media(max-width:700px){#music{left:8px;bottom:8px;transform:scale(.8);transform-origin:left bottom}.btns{right:8px;bottom:8px}}
+  .k{color:#ff7b72}.c{color:#6e7681;font-style:italic}.s{color:#a5d6ff}.n{color:#79c0ff}.f{color:#d2a8ff}
+</style>
+</head>
+<body>
+<div id="gate" role="button" tabindex="0" aria-label="Enter m7our">
+  <h1>m7our</h1>
+  <p>click anywhere to enter</p>
+  <small>sound on · fullscreen</small>
+</div>
+<div id="music">
+  <div class="yt"><div id="yt"></div></div>
+  <div class="row"><span>Apocalypse · Cigarettes After Sex</span></div>
+</div>
+<div class="btns">
+  <button id="mute" title="Mute or unmute">♪</button>
+  <button id="fs" title="Fullscreen">⛶</button>
+</div>
+<div class="card">
+  <canvas id="scene" title="click to pause"></canvas>
+  <div class="ide">
+    <div class="bar"><b>lakeside.js</b><span><span class="dot">●</span> running · <span id="fps">30</span> fps</span></div>
+    <div class="code"><div class="lines" id="lines"></div></div>
+  </div>
+</div>
+
+<script id="engine">
+// lakeside.js : a lake, a willow and a swing, drawn in ASCII
+// the seasons turn slowly: summer, autumn, winter, spring
+
+const COLS = 96, ROWS = 83, CW = 540 / COLS, CH = 7;
+const SCENE_H = 600, A = (ROWS * CH) / 540;
+
+// tiny value noise, so every leaf gets a little randomness
+const hash = (x, y) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
+function noise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y) {
+  let s = 0, amp = 0.5;
+  for (let i = 0; i < 4; i++) { s += amp * noise(x, y); x *= 2.03; y *= 2.03; amp *= 0.5; }
+  return s;
+}
+const mix = (a, b, t) => a + (b - a) * t;
+const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const add = (c, d, k) => [c[0] + d[0] * k, c[1] + d[1] * k, c[2] + d[2] * k];
+const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+const fract = x => x - Math.floor(x);
+const pick = (s, x) => s[Math.min(s.length - 1, Math.floor(x * s.length))];
+
+// one palette per season; the scene only blends between them
+const SNOW = [238, 243, 252];
+const SEASONS = [
+  { name: 'summer', skyTop: [96, 150, 70], skyBot: [190, 215, 130], sun: [255, 244, 190], far: [30, 70, 28], far2: [80, 130, 45],
+    water: [18, 80, 110], waterHi: [150, 235, 235], grass: [50, 120, 28], grass2: [150, 200, 60], foliage: [35, 95, 22], foliage2: [140, 195, 50],
+    strandC: [80, 160, 40], trunk: [80, 58, 36], rays: 1, leaves: 1, strands: 1, sparkle: 1, snow: 0, litter: 0, pollen: 1, fall: 0.04, snowfall: 0, petals: 0 },
+  { name: 'autumn', skyTop: [180, 120, 60], skyBot: [240, 195, 120], sun: [255, 215, 150], far: [110, 50, 18], far2: [200, 120, 35],
+    water: [50, 60, 80], waterHi: [250, 190, 120], grass: [130, 80, 28], grass2: [195, 130, 45], foliage: [180, 60, 18], foliage2: [245, 170, 40],
+    strandC: [225, 160, 45], trunk: [72, 46, 30], rays: 0.55, leaves: 0.85, strands: 0.75, sparkle: 0.7, snow: 0, litter: 1, pollen: 0, fall: 1, snowfall: 0, petals: 0 },
+  { name: 'winter', skyTop: [62, 76, 100], skyBot: [165, 178, 198], sun: [220, 230, 245], far: [175, 185, 200], far2: [110, 122, 142],
+    water: [120, 140, 168], waterHi: [215, 228, 242], grass: [215, 222, 234], grass2: [180, 190, 208], foliage: [70, 58, 50], foliage2: [95, 82, 70],
+    strandC: [78, 62, 50], trunk: [48, 38, 32], rays: 0, leaves: 0, strands: 0.3, sparkle: 0.15, snow: 1, litter: 0, pollen: 0, fall: 0, snowfall: 1, petals: 0 },
+  { name: 'spring', skyTop: [130, 180, 195], skyBot: [225, 228, 205], sun: [255, 245, 215], far: [55, 105, 55], far2: [150, 180, 95],
+    water: [35, 100, 130], waterHi: [190, 235, 240], grass: [80, 150, 55], grass2: [170, 215, 105], foliage: [95, 160, 70], foliage2: [245, 175, 205],
+    strandC: [140, 200, 90], trunk: [78, 56, 38], rays: 0.6, leaves: 0.75, strands: 0.85, sparkle: 0.9, snow: 0, litter: 0, pollen: 0.3, fall: 0, snowfall: 0, petals: 1 },
+];
+
+function blend(a, b, w) {
+  const o = { name: w < 0.5 ? a.name : b.name };
+  for (const k in a) if (k !== 'name') o[k] = Array.isArray(a[k]) ? mix3(a[k], b[k], w) : mix(a[k], b[k], w);
+  return o;
+}
+
+// the year: which season it is, and how far into the change we are
+const SEASON_LEN = 10;
+function seasonAt(t) {
+  const p = t / SEASON_LEN, i = Math.floor(p) % 4, f = fract(p);
+  return blend(SEASONS[i], SEASONS[(i + 1) % 4], smooth(0.7, 1, f));
+}
+
+// the breeze: gentle, with the odd gust
+const windAt = t => 0.5 + 0.3 * Math.sin(t * 0.4) + 0.2 * Math.sin(t * 1.7 + Math.sin(t * 0.3));
+
+// the old willow, and the long branch the swing hangs from
+const branchY = u => 0.08 + 0.13 * Math.pow(Math.max(0, u) / 0.84, 2);
+const branchW = u => 0.0075 + 0.013 * (u / 0.84);
+const trunkX = v => 0.885 + 0.018 * Math.sin(v * 5);
+const trunkW = v => 0.05 + 0.06 * smooth(0.72, 1, v);
+const TWIGS = [[0.52, 0.155, 0.44, 0.03], [0.30, 0.112, 0.21, 0.0], [0.70, 0.185, 0.75, 0.04], [0.14, 0.088, 0.05, 0.02], [0.84, 0.42, 0.66, 0.33]];
+
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const h = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - ax - dx * h, py - ay - dy * h);
+}
+
+// noise that never changes, computed once per cell
+const N = COLS * ROWS;
+const N1 = new Float32Array(N), N2 = new Float32Array(N), N3 = new Float32Array(N), HS = new Float32Array(N);
+const FAR = new Float32Array(COLS), LAKE = new Float32Array(COLS);
+for (let i = 0; i < COLS; i++) {
+  const u = (i + 0.5) / COLS;
+  FAR[i] = 0.41 - 0.08 * fbm(u * 6, 3.7);
+  LAKE[i] = 0.645 + 0.018 * Math.sin(u * 9 + 1);
+  for (let j = 0; j < ROWS; j++) {
+    const v = (j + 0.5) / ROWS, k = j * COLS + i;
+    N1[k] = fbm(u * 5, v * 7); N2[k] = fbm(u * 22 + 5, v * 22); N3[k] = noise(u * 45, v * 45); HS[k] = hash(i, j);
+  }
+}
+
+const CHR = new Array(N), RGB = new Float32Array(N * 3), BG = new Float32Array(N * 3);
+
+// shade every cell of the grid for time t
+function shade(t, P, wind) {
+  const ang = 0.11 * Math.sin(t * 1.6) * (0.6 + 0.6 * wind);
+  const ropes = [0.36, 0.54].map(ax => {
+    const ay = branchY(ax) * A, L = 0.55;
+    return [ax, ay, ax + Math.sin(ang) * L, ay + Math.cos(ang) * L];
+  });
+  const seatX = (ropes[0][2] + ropes[1][2]) / 2;
+
+  for (let j = 0; j < ROWS; j++) {
+    const v = (j + 0.5) / ROWS, y = v * A;
+    for (let i = 0; i < COLS; i++) {
+      const u = (i + 0.5) / COLS, k = j * COLS + i;
+      const n1 = N1[k], n2 = N2[k], n3 = N3[k], h = HS[k];
+      let c, ch, fg = false;
+
+      // sky, with the sun somewhere up and to the left
+      const sun = Math.exp(-((u - 0.28) ** 2 * 6 + (v + 0.02) ** 2 * 10));
+      c = mix3(P.skyTop, P.skyBot, smooth(0, 0.45, v));
+      c = mix3(c, P.sun, sun * 0.7);
+      ch = h > 0.7 ? '.' : h > 0.55 ? ':' : ' ';
+
+      if (v > FAR[i] && v < 0.5) {
+        // the far shore, a soft wall of trees
+        c = mix3(P.far, P.far2, smooth(0.42, 0.62, n2));
+        c = mul(c, 0.75 + 0.4 * (1 - (v - FAR[i]) / 0.12));
+        ch = pick('#%&8@', n2);
+      } else if (v >= 0.5 && v < LAKE[i]) {
+        // the lake: ripples, glints, and the shore mirrored on top
+        c = mix3(P.water, P.waterHi, (v - 0.5) / 0.15 * 0.35);
+        c = mix3(c, P.far, (1 - smooth(0.5, 0.56, v)) * 0.55);
+        const rip = Math.sin(u * 70 + t * 2.2 + 4 * Math.sin(v * 90 - t * 1.3));
+        const glint = Math.pow(Math.max(0, rip), 10) * (0.4 + n3) * P.sparkle;
+        c = mix3(c, P.waterHi, Math.min(1, glint));
+        ch = glint > 0.5 ? '*' : pick('~-=~', fract(n3 * 3 + t * 0.6 * P.sparkle));
+      } else if (v >= LAKE[i]) {
+        // the meadow (or the snow)
+        c = mix3(P.grass, P.grass2, smooth(0.35, 0.65, n2 * 0.7 + n1 * 0.4));
+        c = mul(c, 1 - 0.4 * smooth(0.75, 1, v));
+        if (v - LAKE[i] < 0.012) c = mix3(c, P.grass2, 0.6);
+        if (h > 1 - 0.22 * P.litter) { c = h > 0.9 ? P.foliage2 : P.foliage; ch = pick('%&', n3); }
+        else ch = P.snow > 0.5 ? pick('.:. ', n3) : pick('"\',;', h);
+        const sh = ((u - seatX) / 0.1) ** 2 + ((v - 0.74) / 0.018) ** 2;
+        if (sh < 1) c = mul(c, 0.72);
+      }
+
+      // light rays falling through the leaves
+      if (P.rays > 0.01) {
+        const a2 = Math.atan2(u - 0.28, v + 0.05);
+        const r = Math.pow(0.5 + 0.5 * Math.sin(a2 * 22 + Math.sin(t * 0.25) * 1.5), 5) * (1 - smooth(0.3, 0.9, v)) * 0.42 * P.rays;
+        c = add(c, P.sun, r * 0.9);
+      }
+
+      // the trunk
+      const tx = trunkX(v), tw = trunkW(v);
+      if (v > 0.12 && Math.abs(u - tx) < tw) {
+        const lit = 1 + 0.55 * smooth(tx, tx - tw, u);
+        c = mul(P.trunk, (0.55 + 0.7 * n2) * lit * (0.85 + 0.15 * Math.sin(u * 140)));
+        ch = pick('|!Il|', n2); fg = true;
+        if (P.snow > 0 && u < tx - tw * 0.7 && n3 > 0.45) { c = mix3(c, SNOW, P.snow); ch = '*'; }
+      }
+
+      // the long branch, plus a little snow along its back
+      if (u < 0.87) {
+        const by = branchY(u), bw = branchW(u), d = v - by;
+        if (Math.abs(d) < bw) { c = mul(P.trunk, 0.9 + 0.5 * n2); ch = '='; fg = true; }
+        else if (P.snow > 0.05 && d < -bw && d > -bw - 0.011) { c = mix3(c, SNOW, P.snow); ch = '-'; }
+      }
+      for (const tw2 of TWIGS) {
+        if (segDist(u, y, tw2[0], tw2[1] * A, tw2[2], tw2[3] * A) < 0.0045) {
+          c = mul(P.trunk, 1.1); ch = tw2[2] < tw2[0] ? '\\' : '/'; fg = true;
+        }
+      }
+
+      // willow strands, swaying in the breeze
+      const top = branchY(u) + 0.008;
+      if (u < 0.84 && v > top) {
+        const sway = wind * 0.03 * Math.sin(t * 1.3 + u * 5) * (v - top) / 0.5;
+        const uu = u - sway, kk = Math.floor(uu * 64), fr = uu * 64 - kk, hh = hash(kk, 7.3);
+        const end = top + 0.12 + 0.42 * hh;
+        if (fr < 0.16 + 0.26 * P.leaves && v < end && hh > 1 - 0.9 * P.strands) {
+          const tip = smooth(end - 0.1, end, v);
+          c = mul(mix3(P.strandC, P.foliage2, tip * 0.6), 0.75 + 0.5 * n3);
+          ch = pick('|!;|', n3); fg = true;
+        }
+      }
+
+      // the swing: two ropes and a plank
+      for (const r of ropes) {
+        if (segDist(u, y, r[0], r[1], r[2], r[3]) < 0.0055) { c = [196, 172, 128]; ch = Math.abs(ang) > 0.05 ? (ang > 0 ? '\\' : '/') : '|'; fg = true; }
+      }
+      const sd = segDist(u, y, ropes[0][2] - 0.02, ropes[0][3], ropes[1][2] + 0.02, ropes[1][3]);
+      if (sd < 0.011) {
+        c = (P.snow > 0.3 && y < ropes[0][3]) ? SNOW : [150, 108, 66]; ch = '='; fg = true;
+      }
+
+      // the canopy, thick in summer and bare in winter
+      const canopy = n1 + 0.6 * (1 - smooth(0.02, 0.3, v)) + 0.35 * smooth(0.62, 0.95, u) * (1 - smooth(0.25, 0.45, v))
+        + 0.05 * wind * Math.sin(t * 1.4 + u * 9 + v * 6);
+      if (canopy > 1.62 - 0.8 * P.leaves) {
+        const light = 1.15 - v * 1.2 + (n3 - 0.5) * 0.45 + sun * 0.4;
+        c = mul(mix3(P.foliage, P.foliage2, smooth(0.48, 0.58, n2)), light);
+        ch = pick('%&#@*8', n3); fg = true;
+      }
+
+      // a soft vignette, then store the cell
+      const vg = 1 - 0.7 * ((u - 0.5) ** 2 + (v - 0.45) ** 2);
+      CHR[k] = ch;
+      RGB[k * 3] = c[0] * vg * 1.15; RGB[k * 3 + 1] = c[1] * vg * 1.15; RGB[k * 3 + 2] = c[2] * vg * 1.15;
+      const bgk = fg ? 0.5 : 0.42;
+      BG[k * 3] = c[0] * vg * bgk; BG[k * 3 + 1] = c[1] * vg * bgk; BG[k * 3 + 2] = c[2] * vg * bgk;
+    }
+  }
+}
+
+// falling things: pollen, leaves, snow and petals
+const parts = [];
+function spawn(P) {
+  const kinds = [['pollen', P.pollen * 0.35], ['leaf', P.fall * 0.7], ['snow', P.snowfall * 2.2], ['petal', P.petals * 0.6]];
+  for (const [kind, rate] of kinds) {
+    for (let n = rate; n > 0; n -= 1) {
+      if (Math.random() > n || parts.length > 700) continue;
+      const p = { kind, u: Math.random() * 1.1 - 0.05, v: -0.02, life: 0, seed: Math.random() * 10 };
+      if (kind === 'pollen') p.v = 0.15 + Math.random() * 0.6;
+      if (kind === 'leaf' || kind === 'petal') { p.u = Math.random() * 0.9; p.v = 0.04 + Math.random() * 0.2; }
+      parts.push(p);
+    }
+  }
+}
+function step(dt, t, wind) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.life += dt;
+    if (p.kind === 'snow') { p.v += dt * (0.04 + 0.03 * fract(p.seed)); p.u += dt * (0.02 * Math.sin(t * 1.5 + p.seed) + 0.04 * (wind - 0.5)); }
+    else if (p.kind === 'pollen') { p.u += dt * 0.012 * Math.sin(t * 0.7 + p.seed); p.v += dt * 0.01 * Math.cos(t * 0.5 + p.seed * 2); }
+    else { p.v += dt * (0.05 + 0.02 * fract(p.seed * 3)); p.u += dt * (0.06 * Math.sin(t * 2 + p.seed * 3) + 0.05 * wind); }
+    if (p.v > 1.02 || p.u < -0.1 || p.u > 1.1 || (p.kind === 'pollen' && p.life > 7)) parts.splice(i, 1);
+  }
+}
+function overlay(t, P) {
+  for (const p of parts) {
+    const i = Math.floor(p.u * COLS), j = Math.floor(p.v * ROWS);
+    if (i < 0 || j < 0 || i >= COLS || j >= ROWS) continue;
+    const k = j * COLS + i;
+    let c, ch;
+    if (p.kind === 'snow') { c = SNOW; ch = fract(p.seed) > 0.6 ? '*' : '.'; }
+    else if (p.kind === 'leaf') { c = fract(p.seed) > 0.5 ? P.foliage2 : P.foliage; ch = pick('%&*~', fract(p.seed + t)); }
+    else if (p.kind === 'petal') { c = [255, 192, 215]; ch = fract(t * 2 + p.seed) > 0.5 ? "'" : ','; }
+    else { const tw = 0.5 + 0.5 * Math.sin(t * 4 + p.seed * 5); c = mul([255, 242, 170], 0.5 + 0.7 * tw); ch = tw > 0.6 ? '+' : '.'; }
+    CHR[k] = ch; RGB[k * 3] = c[0] * 1.1; RGB[k * 3 + 1] = c[1] * 1.1; RGB[k * 3 + 2] = c[2] * 1.1;
+  }
+}
+
+// draw the grid onto the canvas, plus a small status line
+const cv = document.getElementById('scene'), ctx = cv.getContext('2d');
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+cv.width = 540 * dpr; cv.height = SCENE_H * dpr; ctx.scale(dpr, dpr);
+const col = (a, k) => `rgb(${Math.min(255, a[k]) | 0},${Math.min(255, a[k + 1]) | 0},${Math.min(255, a[k + 2]) | 0})`;
+
+let lastName = '', labelAt = -10;
+function draw(t, P, wind, frame, fps) {
+  ctx.font = `bold ${CH + 0.6}px ui-monospace, Menlo, Consolas, monospace`;
+  ctx.textBaseline = 'top';
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
+    const k = j * COLS + i, x = i * CW, y = j * CH;
+    ctx.fillStyle = col(BG, k * 3); ctx.fillRect(x, y, CW + 0.5, CH + 0.5);
+    if (CHR[k] !== ' ') { ctx.fillStyle = col(RGB, k * 3); ctx.fillText(CHR[k], x + 0.6, y); }
+  }
+  // the season's name fades in whenever it changes
+  if (P.name !== lastName) { lastName = P.name; labelAt = t; }
+  const la = Math.max(0, Math.min(1, (t - labelAt) / 0.8) * Math.min(1, (labelAt + 3.5 - t) / 1));
+  if (la > 0) {
+    ctx.font = '600 30px ui-monospace, Menlo, Consolas, monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(0,0,0,${0.35 * la})`; ctx.fillText(P.name, 272, 252);
+    ctx.fillStyle = `rgba(255,255,255,${0.92 * la})`; ctx.fillText(P.name, 270, 250);
+    ctx.textAlign = 'left';
+  }
+  const hy = ROWS * CH;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, hy, 540, SCENE_H - hy);
+  ctx.font = '10px ui-monospace, Menlo, Consolas, monospace'; ctx.fillStyle = '#8b949e';
+  ctx.fillText(`season ${P.name.padEnd(7)}  wind ${wind.toFixed(2)}  particles ${String(parts.length).padStart(3)}  frame ${frame}`, 10, hy + 5);
+}
+
+// the loop, held to 30 frames a second
+window.lakeside = { paused: false };
+let t = 0, frame = 0, prev = performance.now(), acc = 0, fpsCount = 0, fpsT = 0, fps = 30;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now; acc += dt;
+  if (acc < 1 / 30 - 0.002) return;
+  const fdt = acc; acc = 0;
+  fpsCount++; fpsT += fdt; if (fpsT >= 1) { fps = Math.round(fpsCount / fpsT); fpsCount = 0; fpsT = 0; document.getElementById('fps').textContent = fps; }
+  if (window.lakeside.paused) return;
+  t += fdt; frame++;
+  const P = seasonAt(t), wind = windAt(t);
+  spawn(P); step(fdt, t, wind);
+  shade(t, P, wind); overlay(t, P); draw(t, P, wind, frame, fps);
+}
+requestAnimationFrame(loop);
+cv.addEventListener('click', () => { window.lakeside.paused = !window.lakeside.paused; });
+</script>
+
+<script>
+// the editor under the scene shows the real source, one line at a time
+(function () {
+  const raw = document.getElementById('engine').textContent.replace(/^\n+/, '').replace(/\s+$/, '').split('\n');
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const re = /(\/\/.*$)|('(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*")|\b(const|let|var|function|return|if|else|for|while|of|in|new|true|false|continue)\b|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)(?=\s*\()/g;
+  function hl(line) {
+    let out = '', last = 0, m; re.lastIndex = 0;
+    while ((m = re.exec(line))) {
+      out += esc(line.slice(last, m.index));
+      const cls = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'k' : m[4] ? 'n' : 'f';
+      out += `<span class="${cls}">${esc(m[0])}</span>`; last = re.lastIndex;
+    }
+    return out + esc(line.slice(last));
+  }
+  const box = document.getElementById('lines');
+  box.innerHTML = raw.map((l, i) => `<div class="ln"><span class="no">${i + 1}</span><span>${hl(l) || ' '}</span></div>`).join('');
+  const rows = box.children;
+  let cur = 0;
+  function show(jump) {
+    for (const r of box.querySelectorAll('.cur')) r.classList.remove('cur');
+    rows[cur].classList.add('cur');
+    const lh = rows[0].offsetHeight;
+    box.style.transition = jump ? 'none' : '';
+    box.style.transform = `translateY(${-Math.max(0, cur - 3) * lh}px)`;
+  }
+  show(true);
+  setInterval(() => {
+    if (window.lakeside && window.lakeside.paused) return;
+    cur = (cur + 1) % rows.length; show(cur === 0);
+  }, 170);
+})();
+</script>
+
+<script>
+// entering the site: one click starts the song and goes fullscreen
+// (browsers only allow sound and fullscreen after the visitor clicks once)
+{
+  const VIDEO = 'sElE_BfQ67s'; // "Apocalypse", from the band's own YouTube channel
+  let player = null, ready = false, wantPlay = false, muted = false;
+
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('yt', {
+      width: 200, height: 113, videoId: VIDEO,
+      playerVars: { autoplay: 0, controls: 1, loop: 1, playlist: VIDEO, playsinline: 1, rel: 0, modestbranding: 1 },
+      events: {
+        onReady: () => { ready = true; player.setVolume(70); if (wantPlay) player.playVideo(); },
+        onStateChange: e => { if (e.data === 0) player.playVideo(); }
+      }
+    });
+  };
+  const tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+
+  const goFull = () => {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req && !document.fullscreenElement) { try { const p = req.call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+  };
+  const play = () => { wantPlay = true; if (ready) player.playVideo(); };
+
+  const gate = document.getElementById('gate');
+  const enter = () => {
+    if (gate.classList.contains('gone')) return;
+    goFull(); play();
+    gate.classList.add('gone');
+  };
+  gate.addEventListener('click', enter);
+  gate.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter(); } });
+  gate.focus();
+
+  document.getElementById('fs').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else goFull();
+  });
+  const muteBtn = document.getElementById('mute');
+  muteBtn.addEventListener('click', () => {
+    if (!ready) return;
+    muted = !muted;
+    if (muted) player.mute(); else { player.unMute(); player.playVideo(); }
+    muteBtn.style.opacity = muted ? 0.45 : 1;
+  });
+}
+</script>
+</body>
+</html>
