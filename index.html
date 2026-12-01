@@ -10,7 +10,7 @@
   html,body{margin:0;height:100%;background:#050607;color:#c9d1d9;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
   body{display:flex;align-items:center;justify-content:center}
   .card{--w:min(460px,100vw,calc((100vh - 24px)*9/16));width:var(--w);height:calc(var(--w)*16/9);display:flex;flex-direction:column;background:#000;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.7)}
-  canvas{display:block;width:100%;aspect-ratio:540/600;cursor:pointer;flex:none}
+  canvas{display:block;width:100%;aspect-ratio:540/600;flex:none}
   .ide{flex:1;display:flex;flex-direction:column;background:#0b0e11;border-top:1px solid #1b222a;min-height:0;font-size:calc(var(--w)*0.0215)}
   .bar{display:flex;justify-content:space-between;padding:.6em 1em;border-bottom:1px solid #161c22;color:#8b949e;flex:none}
   .bar b{color:#c9d1d9;font-weight:500}
@@ -28,15 +28,7 @@
   #gate small{color:#4a535c;font-size:12px}
   @keyframes pulse{50%{opacity:.35}}
   @media(prefers-reduced-motion:reduce){#gate p{animation:none}}
-  #music{position:fixed;left:16px;bottom:16px;z-index:10;width:200px;border-radius:10px;overflow:hidden;background:#0b0e11;border:1px solid #1b222a;box-shadow:0 10px 30px rgba(0,0,0,.6)}
-  #music .yt{width:200px;height:113px}
-  #music .yt iframe{width:200px;height:113px;display:block}
-  #music .row{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;font-size:11px;color:#8b949e}
-  #music a{color:#8b949e;text-decoration:none}
-  .btns{position:fixed;right:16px;bottom:16px;z-index:10;display:flex;gap:8px}
-  .btns button{width:44px;height:44px;border-radius:10px;border:1px solid #1b222a;background:#0b0e11;color:#c9d1d9;font:16px ui-monospace,Menlo,Consolas,monospace;cursor:pointer}
-  .btns button:focus-visible{outline:2px solid #3fb950;outline-offset:2px}
-  @media(max-width:700px){#music{left:8px;bottom:8px;transform:scale(.8);transform-origin:left bottom}.btns{right:8px;bottom:8px}}
+  #music{position:fixed;left:0;bottom:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1}
   .k{color:#ff7b72}.c{color:#6e7681;font-style:italic}.s{color:#a5d6ff}.n{color:#79c0ff}.f{color:#d2a8ff}
 </style>
 </head>
@@ -44,18 +36,13 @@
 <div id="gate" role="button" tabindex="0" aria-label="Enter m7our">
   <h1>m7our</h1>
   <p>click anywhere to enter</p>
-  <small>sound on · fullscreen</small>
+  
 </div>
 <div id="music">
   <div class="yt"><div id="yt"></div></div>
-  <div class="row"><span>Apocalypse · Cigarettes After Sex</span></div>
-</div>
-<div class="btns">
-  <button id="mute" title="Mute or unmute">♪</button>
-  <button id="fs" title="Fullscreen">⛶</button>
 </div>
 <div class="card">
-  <canvas id="scene" title="click to pause"></canvas>
+  <canvas id="scene"></canvas>
   <div class="ide">
     <div class="bar"><b>lakeside.js</b><span><span class="dot">●</span> running · <span id="fps">30</span> fps</span></div>
     <div class="code"><div class="lines" id="lines"></div></div>
@@ -327,7 +314,6 @@ function loop(now) {
   shade(t, P, wind); overlay(t, P); draw(t, P, wind, frame, fps);
 }
 requestAnimationFrame(loop);
-cv.addEventListener('click', () => { window.lakeside.paused = !window.lakeside.paused; });
 </script>
 
 <script>
@@ -366,11 +352,11 @@ cv.addEventListener('click', () => { window.lakeside.paused = !window.lakeside.p
 <script>
 {
   const VIDEO = 'sElE_BfQ67s';
-  let player = null, ready = false, wantPlay = false, muted = false;
+  let player = null, ready = false, wantPlay = false;
 
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('yt', {
-      width: 200, height: 113, videoId: VIDEO,
+      width: 2, height: 2, videoId: VIDEO,
       playerVars: { autoplay: 0, controls: 1, loop: 1, playlist: VIDEO, playsinline: 1, rel: 0, modestbranding: 1 },
       events: {
         onReady: () => { ready = true; player.setVolume(70); if (wantPlay) player.playVideo(); },
@@ -399,16 +385,11 @@ cv.addEventListener('click', () => { window.lakeside.paused = !window.lakeside.p
   gate.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter(); } });
   gate.focus();
 
-  document.getElementById('fs').addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen(); else goFull();
+  document.addEventListener('click', () => {
+    if (!gate.classList.contains('gone')) return;
+    goFull(); if (ready && player.getPlayerState() !== 1) player.playVideo();
   });
-  const muteBtn = document.getElementById('mute');
-  muteBtn.addEventListener('click', () => {
-    if (!ready) return;
-    muted = !muted;
-    if (muted) player.mute(); else { player.unMute(); player.playVideo(); }
-    muteBtn.style.opacity = muted ? 0.45 : 1;
-  });
+  document.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'm' && ready) { player.isMuted() ? player.unMute() : player.mute(); } });
 }
 </script>
 </body>
